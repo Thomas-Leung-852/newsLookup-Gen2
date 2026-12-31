@@ -1,8 +1,8 @@
 /**
  * routes/keywords.js — AI-generated trending keyword suggestions.
  *
- * ROLE:    Analyses today's RSS headlines and uses the cloud AI to extract
- *          the most discussed topics as searchable keyword suggestions.
+ * ROLE:    Analyses today's RSS headlines and uses the configured AI engine to
+ *          extract the most discussed topics as searchable keyword suggestions.
  *          Results are cached in the DB so the AI is only called once per
  *          region/dateFilter combination per TTL window.
  * MOUNTS AT: /api/suggested-keywords  (registered in server.js)
@@ -17,10 +17,10 @@
  */
 
 import { Router } from "express";
-import { AI_API_KEY, SUGGESTED_KEYWORDS_TTL_MS } from "../config.js";
+import { SUGGESTED_KEYWORDS_TTL_MS } from "../config.js";
 import { db, saveDB } from "../db/articlesDb.js";
 import { fetchRSS }   from "../lib/rss.js";
-import { callAI }     from "../lib/ai.js";
+import { callAI, isAIReady } from "../lib/ai.js";
 import { getSetting } from "../lib/settings.js";
 
 export const router = Router();
@@ -87,12 +87,15 @@ router.get("/", (req, res) => {
 /**
  * POST /api/suggested-keywords/generate
  *
- * Fetches current RSS headlines, sends them to the cloud AI, and extracts
- * the top 15 most-discussed keyword phrases. Saves the result to the DB cache.
+ * Fetches current RSS headlines, sends them to the configured AI engine, and
+ * extracts the top 15 most-discussed keyword phrases. Saves the result to the
+ * DB cache.
  *
  * WHY:    Gives users a one-click way to discover what news topics are trending
  *         right now in their chosen region, without needing to read headlines.
- * GOTCHA: Requires AI_API_KEY — returns 500 immediately if not configured.
+ * GOTCHA: Requires the AI engine to be configured — returns 500 immediately if
+ *         not (see isAIReady() in lib/ai.js: checks AI_API_KEY for AI_ENGINE=
+ *         "local", or REMOTE_PROCESSOR_URL for AI_ENGINE="remote_ai_processor").
  *         Date filtering is done in JS (not SQL) for timezone accuracy —
  *         same approach as routes/search.js for "today" filtering.
  *         The AI is instructed to return raw JSON only, but some models add
@@ -114,7 +117,7 @@ router.get("/", (req, res) => {
 router.post("/generate", async (req, res) => {
   const { region = "all", dateFilter = "today" } = req.body;
 
-  if (!AI_API_KEY) return res.status(500).json({ error: "AI_API_KEY not set on server." });
+  if (!isAIReady()) return res.status(500).json({ error: "AI engine is not configured on server." });
 
   try {
     const targetSites = ((region && region !== "all")

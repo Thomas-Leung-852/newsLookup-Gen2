@@ -66,6 +66,14 @@
         "<|user|>",
         "<|assistant|>"
     ]
+  },
+
+  "deepseek-r1:14b": {
+    "temperature":    0.6,
+    "top_p":          0.95,
+    "top_k":          20,
+    "repeat_penalty": 1,
+    "num_ctx":        16384
   }
 
 }

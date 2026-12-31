@@ -3,6 +3,21 @@
 #### Date format: yyyy/MM/dd (Hong Kong Locale date/time)
 #### Version: Major.{Minor/Enhancement}.{Bug fix}
 ---
+Release Date: 2026/12/31
+Version: 1.5.0
+
+### New
+
+Remote AI Processor Integration: Experiencing slow performance running local thinking models on a Raspberry Pi 5? 
+You can now offload heavy 14B/30B model workloads to a higher RAM/VRAM machine 
+(such as a PC with 32GB shared CPU/GPU RAM). 
+Set up the "Remote AI Processor" on your remote server, copy the new settings from .env.example to .env in "Newlookup Gen 2", and set AI_ENGINE=remote_ai_processor along with your REMOTE_PROCESSOR_URL.
+
+Example
+AI_ENGINE=remote_ai_processor
+REMOTE_PROCESSOR_URL=https://192.168.50.17:3000 # Replace with your Remote AI Processor origin
+
+---
 
 Release Date: 2026/06/18
 Version: 1.4.0

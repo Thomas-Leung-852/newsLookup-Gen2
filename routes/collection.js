@@ -23,10 +23,9 @@
 
 import { Router }     from "express";
 import { createHash } from "crypto";
-import { AI_API_KEY } from "../config.js";
 import { collectionDb, saveCollectionDB } from "../db/collectionDb.js";
 import { getEmbedding, articleVectorCache, cosineSimilarity } from "../lib/embedding.js";
-import { callAI } from "../lib/ai.js";
+import { callAI, isAIReady } from "../lib/ai.js";
 import { getSetting } from "../lib/settings.js";
 
 export const router = Router();
@@ -364,12 +363,14 @@ router.post("/search", async (req, res) => {
 /**
  * POST /api/collection/suggest-tags
  *
- * Asks the cloud AI to suggest relevant tags for a clipping based on its
- * title, summary, source, and region.
+ * Asks the configured AI engine to suggest relevant tags for a clipping based
+ * on its title, summary, source, and region.
  *
  * WHY:    Manual tagging is slow. AI suggestions with confidence scores let
  *         the user one-click-apply high-confidence tags and review lower ones.
- * GOTCHA: Requires AI_API_KEY — returns 500 immediately if not set.
+ * GOTCHA: Requires the AI engine to be configured — returns 500 immediately if
+ *         not (see isAIReady() in lib/ai.js: checks AI_API_KEY for AI_ENGINE=
+ *         "local", or REMOTE_PROCESSOR_URL for AI_ENGINE="remote_ai_processor").
  *         Parses the AI response as a JSON array — if the model returns
  *         malformed JSON, returns a 500 with the raw response for debugging.
  *         Only tags with score >= 85 are returned to the client.
@@ -386,8 +387,8 @@ router.post("/search", async (req, res) => {
  */
 router.post("/suggest-tags", async (req, res) => {
   const { title, summary, source, region, existingTags } = req.body;
-  if (!title)      return res.status(400).json({ error: "title required" });
-  if (!AI_API_KEY) return res.status(500).json({ error: "AI_API_KEY not set on server." });
+  if (!title)       return res.status(400).json({ error: "title required" });
+  if (!isAIReady())  return res.status(500).json({ error: "AI engine is not configured on server." });
 
   // Strip any <think> blocks from summary before sending to AI
   const summaryText = summary
