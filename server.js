@@ -15,6 +15,11 @@
  *          request is served, so it runs immediately after import — not inside
  *          the Promise.all callback. The sites list is available synchronously
  *          from readFileSync, so this is safe.
+ * GOTCHA:  Importing routes/search.js (below) transitively imports
+ *          lib/embedding.js, which enforces EMBED_MODEL_STRICT at module load
+ *          — an unsupported EMBED_MODEL calls process.exit(1) before this file
+ *          reaches app.listen(), so a misconfigured model is caught at
+ *          startup, not on the first search request.
  *
  * DO NOT:  Add business logic here. If you're tempted to write more than
  *          ~5 lines of logic in this file, it belongs in a route or lib instead.
@@ -27,7 +32,7 @@ import { join }         from "path";
 import {
   __dirname, PORT, SITES_PATH,
   AI_MODEL, AI_API_KEY, AI_BASE_URL,
-  EMBED_MODEL, EMBED_BASE_URL,
+  EMBED_MODEL, EMBED_BASE_URL, EMBED_MODEL_STRICT,
 } from "./config.js";
 import { initDB }            from "./db/articlesDb.js";
 import { initCollectionDB }  from "./db/collectionDb.js";
@@ -114,6 +119,7 @@ Promise.all([initDB(), initCollectionDB()]).then(() => {
     console.log(`\n🔍 newsLookup Gen2 — http://localhost:${PORT}`);
     console.log(`\n📡 Sites loaded:  ${ALL_SITES.length}`);
     console.log(`🧮 Embed model:   ${EMBED_MODEL} @ ${EMBED_BASE_URL} (threshold: ${getSetting("search.embedThreshold")})`);
+    console.log(`🔒 Embed policy:  ${EMBED_MODEL_STRICT ? "qwen3-embedding only (EMBED_MODEL_STRICT=true)" : "⚠️  unrestricted (EMBED_MODEL_STRICT=false)"}`);
     console.log(`🤖 AI model:      ${AI_MODEL} @ ${AI_BASE_URL} (${isCloud ? "Ollama Cloud" : "Ollama Local"})`);
     console.log(`🔑 API key:       ${
       AI_API_KEY

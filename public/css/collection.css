@@ -120,6 +120,17 @@ body.thumbs-off .col-thumb { display: none !important; }
 .results-header span { font-family: var(--mono); font-size: 11px; color: var(--muted); }
 .results-header .mode-label { font-family: var(--mono); font-size: 11px; color: var(--accent2); }
 
+/* ── Embed status banner ── */
+.embed-banner {
+  display: none; align-items: center; justify-content: space-between;
+  gap: 10px; padding: 8px 20px; flex-shrink: 0;
+  font-family: var(--mono); font-size: 11px;
+  background: var(--tag-bg); border-bottom: 1px solid var(--tag-border); color: var(--tag-color);
+}
+.embed-banner.show { display: flex; }
+.embed-banner .btn { width: auto; border-color: var(--tag-border); color: var(--tag-color); }
+.embed-banner .btn:hover { background: #3a2d0a; }
+
 /* ── Sync toolbar ── */
 .sync-toolbar { display: flex; align-items: center; gap: 6px; margin-left: auto; }
 .year-select {

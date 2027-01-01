@@ -25,7 +25,7 @@ RSS feeds → qwen3-embedding:8b → Vector search (cosine similarity)
 ```
 
 **🔍 Embedding Model (`qwen3-embedding:8b`) — Semantic Search**
-Converts your query and every article title into high-dimensional vectors. Similarity is pure mathematics — cosine distance computed locally in milliseconds using Float32Array optimisation. One embedding call per search, not one per article. Your CPU fan might spin, but your API bill won't.
+Converts your query and every article title into high-dimensional vectors. Similarity is pure mathematics — cosine distance computed locally in milliseconds using Float32Array optimisation. One embedding call per search, not one per article. Your CPU fan might spin, but your API bill won't. **Embedding always runs locally, regardless of which reasoning engine you choose below** — it never calls out to Ollama Cloud or a Remote AI Processor.
 
 **🤖 Reasoning Model (`gpt-oss:120b-cloud`) — Summarisation via RAG**
 `gpt-oss:120b-cloud` retrieves and reads article content then generates concise 3-bullet summaries — Retrieval-Augmented Generation (RAG) in action. Intelligent fallback chain: full article page → RSS description → title-only for paywalled sites. Summaries cached permanently in SQLite — never pay twice for the same article.
@@ -36,6 +36,9 @@ Converts your query and every article title into high-dimensional vectors. Simil
 
 - **Semantic search** — `qwen3-embedding:8b` running 100% locally, free forever
 - **RAG summarisation** — `gpt-oss:120b-cloud` (reasoning model) generates 3-bullet summaries with intelligent fallback
+- **Three reasoning engine options** — local Ollama, Ollama Cloud, or a self-hosted **Remote AI Processor** hub (for running larger 14B/30B+ models than a Raspberry Pi can host itself) — switchable via one env var, with embedding always staying local
+- **Embed model safety net** — `EMBED_MODEL` is restricted to the `qwen3-embedding` family by default; the server refuses to start on any other model (with a clear console explanation) rather than silently returning inflated or deflated similarity scores. Advanced users can opt out via `EMBED_MODEL_STRICT=false`
+- **Vector rebuild for My Clippings** — if you ever do swap `EMBED_MODEL` (e.g. to save RAM), an on-page banner detects clippings whose stored vector no longer matches the active model and lets you re-embed just the stale/missing ones with one click
 - **AI keyword suggestions** — trending keywords auto-generated from today's headlines; click to search instantly
 - **Multilingual** — English, 繁體中文, Cantonese or mix all three in one query
 - **Intelligent caching** — RSS feeds (15 min TTL) + article vectors (permanent) = 2nd search in ~3 seconds
@@ -72,6 +75,8 @@ Converts your query and every article title into high-dimensional vectors. Simil
 | 8 GB | `qwen3-embedding:0.6b` (~400MB, fast) |
 | 16 GB+ | `qwen3-embedding:8b` (~5GB, best quality) ← recommended |
 
+> Both options above are in the `qwen3-embedding` family and are covered by the default embed-model safety net (see **AI Provider Setup** below) — you can switch between them freely. Switching to a model **outside** this family requires `EMBED_MODEL_STRICT=false` and a vector rebuild (see **Embed Model Safety Net & Vector Rebuild** below).
+
 ---
 
 ## 🤖 AI Provider Setup
@@ -80,14 +85,24 @@ newsLookup Gen2 uses **two separate AI roles**:
 
 | Role | Model | Where |
 |---|---|---|
-| **Embedding** (semantic search) | `qwen3-embedding:8b` | Always local — free, no quota |
-| **Reasoning** (summarisation via RAG) | `gpt-oss:120b-cloud` or `qwen2.5:7b` | Cloud or local |
+| **Embedding** (semantic search) | `qwen3-embedding:8b` | Always local — free, no quota, **never** affected by the reasoning engine choice below |
+| **Reasoning** (summarisation via RAG, keywords, tags) | `gpt-oss:120b-cloud`, `qwen2.5:7b`, or a model hosted by your own Remote AI Processor | Local Ollama, Ollama Cloud, or a self-hosted Remote AI Processor hub |
 
-> The embedding model **always runs locally** — it never uses cloud API quota.
+> The embedding model **always runs locally** — it never uses cloud API quota or the Remote AI Processor, whichever reasoning engine you choose.
 
 **Ollama Cloud reasoning** — get your free API key at [ollama.com/settings/keys](https://ollama.com/settings/keys)
 
 **Ollama Local reasoning** — requires sufficient RAM; set `AI_MODEL` in `.env` to your preferred local model
+
+**Remote AI Processor reasoning** — if you run a self-hosted [Remote AI Processor](https://github.com/Thomas-Leung-852/remote-ai-processor) hub on a more capable machine on your network (one with enough RAM/VRAM for 14B/30B+ models), set `AI_ENGINE=remote_ai_processor` and point `REMOTE_PROCESSOR_URL` at it. This is useful when running newsLookup itself on a resource-constrained device like a Raspberry Pi — the Pi still handles embedding and everything else locally, but reasoning calls (summaries, keywords, tag suggestions) are offloaded to the hub's larger models. See **Configuration** below for the full variable list. There is no automatic fallback to local Ollama if the processor is unreachable — a failed call simply returns an error, same as any other AI failure, so you can tell immediately that something needs attention.
+
+### 🔒 Embed Model Safety Net & Vector Rebuild
+
+`EMBED_MODEL` is restricted to the **qwen3-embedding family** by default (`EMBED_MODEL_STRICT=true`). This isn't an arbitrary limitation — embedding models have different baseline cosine-similarity "floors" even for completely unrelated text (a well-documented effect called *anisotropy*), so scores are **not comparable across model families**. In testing, the same clearly-irrelevant query/article pair scored a correct 17% on `qwen3-embedding:8b`, but 50% on `nomic-embed-text` and 63% on `embeddinggemma-2:570m` — both far too high to be useful as a relevance signal. Rather than let the similarity slider silently mean something different depending on which model happens to be installed, the server refuses to start on a non-qwen3-embedding model and explains why in the console.
+
+If you know what you're doing and want to experiment with another model anyway, set `EMBED_MODEL_STRICT=false` in `.env`. With the safety net off, `lib/embedding.js` applies the correct query/document task-prefix for several known model families (qwen3-embedding, embeddinggemma, nomic-embed-text, mxbai-embed-large, bge-large, multilingual-e5) so at least each model is used the way its own model card recommends — though absolute scores will still not match the qwen3-embedding baseline the UI was tuned against.
+
+If you ever change `EMBED_MODEL` (for example, switching from `qwen3-embedding:8b` to `qwen3-embedding:0.6b` to save RAM), existing clippings in My Clippings keep whatever vector was computed by the *previous* model. The app tracks which model produced each stored vector and shows a banner in My Clippings when it detects drift, with a **🔁 Rebuild Vectors** button that re-embeds just the affected clippings (defaults to stale/missing rows only, streamed with live progress).
 
 ---
 
@@ -139,6 +154,8 @@ chmod +x setup-linux.sh
 | 7 | Set server port (default: 3000) |
 | 8 | Create `.env` with correct values (backs up existing `.env` if present) |
 
+> The setup script currently configures Cloud or Local reasoning mode only. To use a Remote AI Processor instead, run the setup script as normal (for Local mode), then manually add the `AI_ENGINE` and `REMOTE_PROCESSOR_*` variables to `.env` per the **Configuration** section below.
+
 ### Step 4 — Start the server
 
 ```bash
@@ -173,14 +190,21 @@ The uninstall script will ask for confirmation before removing each item: Ollama
 
 | Variable | Default | Description |
 |---|---|---|
-| `AI_API_KEY` | *(required)* | Ollama Cloud API key or `ollama` for local |
-| `AI_BASE_URL` | `https://ollama.com` | Reasoning model base URL — set to `http://localhost:11434` for local Ollama |
-| `AI_MODEL` | `gpt-oss:120b-cloud` | Reasoning model — performs summarisation via RAG |
-| `EMBED_MODEL` | `qwen3-embedding:8b` | Local embedding model for semantic search |
-| `EMBED_BASE_URL` | `http://localhost:11434` | Local Ollama URL for embedding |
+| `AI_API_KEY` | *(required for local-engine cloud mode)* | Ollama Cloud API key, or `ollama` for local Ollama. Only consulted when `AI_ENGINE=local`. |
+| `AI_BASE_URL` | `https://ollama.com` | Reasoning model base URL — set to `http://localhost:11434` for local Ollama. Only consulted when `AI_ENGINE=local`. |
+| `AI_MODEL` | `gpt-oss:120b-cloud` | Reasoning model — performs summarisation via RAG. Only consulted when `AI_ENGINE=local`. |
+| `AI_ENGINE` | `local` | Reasoning engine selector: `local` (Ollama local/cloud, as configured above, unchanged behaviour) or `remote_ai_processor` (route to a self-hosted Remote AI Processor hub instead). Does not affect embedding. |
+| `AI_PROCESSOR_MODE` | `thinking-small` | Only used when `AI_ENGINE=remote_ai_processor`. Which processor job mode to request — `thinking` or `thinking-small`. |
+| `AI_CONTEXT_WINDOW` | `16384` | Only used when `AI_ENGINE=remote_ai_processor`. Context window (tokens), sent as the `num_ctx` option. |
+| `REMOTE_PROCESSOR_URL` | *(required if `AI_ENGINE=remote_ai_processor`)* | Base URL of your Remote AI Processor, e.g. `https://192.168.50.17:3000`. |
+| `REMOTE_PROCESSOR_API_KEY` | *(empty)* | Only used when `AI_ENGINE=remote_ai_processor`. Must match the processor's own `API_KEY`, if it set one. |
+| `REMOTE_PROCESSOR_CLIENT_ID` | `newslookup` | Only used when `AI_ENGINE=remote_ai_processor`. Identifies this app in the processor's job log / dashboard analytics. |
+| `EMBED_MODEL` | `qwen3-embedding:8b` | Local embedding model for semantic search. Always local — unaffected by `AI_ENGINE`. |
+| `EMBED_BASE_URL` | `http://localhost:11434` | Local Ollama URL for embedding. Always local — unaffected by `AI_ENGINE`. |
+| `EMBED_MODEL_STRICT` | `true` | Restricts `EMBED_MODEL` to the qwen3-embedding family — the server refuses to start otherwise (see **Embed Model Safety Net** above). Set to `false` only if you understand the anisotropy trade-off and want to experiment with another embedding model. |
 | `PORT` | `3000` | HTTP server port |
 
-> **Note:** RSS cache TTL and other tuneable parameters are managed via the in-app Settings UI (`http://localhost:3000/settings.html`), not environment variables. Settings are stored in `config/app-settings.json` (user file, not tracked in Git). Defaults and schema live in `config/app-settings.default.json` (tracked in Git). On startup, the app merges both — your changes are always preserved when you pull updates.
+> **Note:** RSS cache TTL and other tuneable parameters are managed via the in-app Settings UI (`http://localhost:3000/settings.html`), not environment variables. Settings are stored in `config/app-settings.json` (user file, not tracked in Git). Defaults and schema live in `config/app-settings.default.json` (tracked in Git). On startup, the app merges both — your changes are always preserved when you pull updates. `AI_ENGINE` and the Remote AI Processor variables are infra/secrets, so they live in `.env` only, not the Settings UI.
 
 ---
 
@@ -189,7 +213,7 @@ The uninstall script will ask for confirmation before removing each item: Ollama
 ```
 newsLookup-Gen2/
 ├── server.js                   # Entry point — loads settings, mounts all routers, starts Express
-├── config.js                   # Single source of truth for all env vars (AI, embed, paths)
+├── config.js                   # Single source of truth for all env vars (AI engine selection, embed, paths)
 ├── package.json
 ├── package-lock.json
 ├── rss-sites.json.template     # RSS sites template — copy to rss-sites.json before first run
@@ -214,21 +238,24 @@ newsLookup-Gen2/
 │
 ├── routes/
 │   ├── search.js               # POST /api/search (SSE), sites, cache, debug endpoints
-│   ├── collection.js           # Full CRUD for /api/collection/*
+│   ├── collection.js           # Full CRUD for /api/collection/*, embed-status + rebuild-vectors
 │   ├── summarise.js            # POST /api/summarise — 3-level fallback + cache
 │   ├── keywords.js             # GET/POST /api/suggested-keywords
 │   ├── history.js              # GET/DELETE /api/history
 │   └── settings.js             # GET/PATCH /api/settings
 │
 ├── lib/
-│   ├── embedding.js            # Local Ollama embed client, cosine similarity, RSS vector cache
+│   ├── embedding.js            # Local Ollama embed client, cosine similarity, RSS vector cache,
+│   │                           # EMBED_MODEL_STRICT enforcement, per-model-family task prefixes
+│   │                           # (always local — never routed through AI_ENGINE)
 │   ├── rss.js                  # RSS fetch + in-memory cache (TTL via getSetting)
-│   ├── ai.js                   # Cloud Ollama client, model profiles
+│   ├── ai.js                   # Reasoning engine client — local/cloud Ollama or Remote AI Processor,
+│   │                           # selected via AI_ENGINE; model profiles for the local-engine path
 │   └── settings.js             # Runtime settings manager — synchronous getSetting()
 │
 ├── db/
 │   ├── articlesDb.js           # SQLite: articles + suggested_keywords_cache tables
-│   └── collectionDb.js         # SQLite: collection + summary_cache tables
+│   └── collectionDb.js         # SQLite: collection (+ embedModel column) + summary_cache tables
 │
 
 ├── setup-windows.ps1           # Windows setup script
@@ -261,15 +288,18 @@ newsLookup-Gen2/
 | `GET` | `/api/test-rss?url=` | Test RSS feed — articles, dates, staleness |
 | `GET` | `/api/embed-config` | Current embedding config |
 | `GET` | `/api/debug-embed?query=&article=` | Test similarity score between two texts |
-| `POST` | `/api/summarise` | RAG summarise — fallback chain + cache |
+| `POST` | `/api/summarise` | RAG summarise — fallback chain + cache (uses whichever engine `AI_ENGINE` selects) |
 | `GET` | `/api/get-vector?title=` | Get embedding vector for a title |
 | `GET` | `/api/collection` | List My Clippings |
 | `POST` | `/api/collection` | Save to My Clippings |
 | `DELETE` | `/api/collection/:id` | Remove clipping |
 | `POST` | `/api/collection/search` | Vector search across clippings |
 | `POST` | `/api/collection/summary` | Update summary for clipping |
+| `POST` | `/api/collection/suggest-tags` | AI-suggested tags (uses whichever engine `AI_ENGINE` selects) |
+| `GET` | `/api/collection/embed-status` | Reports clippings current / stale / missing relative to the active `EMBED_MODEL` |
+| `POST` | `/api/collection/rebuild-vectors` | Bulk re-embed clippings (SSE progress) — `{ onlyStale = true }` |
 | `GET` | `/api/suggested-keywords` | Get AI-generated trending keywords |
-| `POST` | `/api/suggested-keywords/generate` | Trigger keyword generation from headlines |
+| `POST` | `/api/suggested-keywords/generate` | Trigger keyword generation from headlines (uses whichever engine `AI_ENGINE` selects) |
 | `GET` | `/api/settings` | Get all runtime settings |
 | `PATCH` | `/api/settings/:domain` | Update a settings domain |
 | `GET` | `/api/cache-status` | RSS + vector cache stats |
@@ -293,6 +323,7 @@ newsLookup-Gen2/
 - [ ] Duplicate / same-story detection across sites
 - [ ] Telegram / WhatsApp digest bot
 - [ ] History browser UI
+- [ ] Optional: route embedding to the Remote AI Processor too (deferred — see ROADMAP.md for why)
 
 ---
 
@@ -300,6 +331,9 @@ newsLookup-Gen2/
 
 | Version | Notes |
 |---|---|
+| Gen2 Ver 1.5.1 | Embed model safety net — `EMBED_MODEL_STRICT` (default on) restricts `EMBED_MODEL` to the qwen3-embedding family after measured evidence that other models' similarity scores aren't comparable (anisotropy); `embedModel` column tracks which model produced each clipping's vector; My Clippings gains an embed-status banner + "Rebuild Vectors" button (SSE, defaults to stale/missing only); `public/js/index.js` `APP_VERSION` resynced |
+| Gen2 Ver 1.5.0 | Optional **Remote AI Processor** reasoning engine — `AI_ENGINE=remote_ai_processor` routes summaries/keywords/tags to a self-hosted hub capable of running larger models than the host device; local/cloud Ollama path unchanged and remains the default; embedding always stays local either way; no automatic fallback between engines |
+| Gen2 Ver 1.4.0 | Article thumbnails, configurable thumbnail size, RSS site enable/disable, About modal, configurable per-feed article cap + truncation notice |
 | Gen2 Ver 1.3.0 | Setup & uninstall scripts for Windows and Linux; `dotenv` integration so `.env` is loaded correctly; README restructured with setup guide and accurate project structure; configurable `keywords.maxTitlesForAI` setting; mobile UI refinements |
 | Gen2 Ver 1.2.0 | Tags for clippings, AI keyword suggestions, monolith-to-modules refactor, export fix |
 | Gen2 Ver 1.1.0 | Import/export for My Clippings, responsive UI, re-embedding API |
@@ -320,7 +354,7 @@ This application was **entirely built through vibe coding** using [Claude Deskto
 
 Several local-AI coding setups were tried before settling on Claude Desktop — including VS Code with the continue.dev extension running a QWEN code agent via Ollama. On a machine with no GPU and 32 GB RAM, local code agents were too slow for an iterative workflow, and code application was sometimes incorrect, requiring rollbacks. Claude Desktop with cloud inference removed the hardware bottleneck entirely and kept the feedback loop fast enough to stay productive.
 
-This also shaped a core architectural decision: keep the embedding model local and lightweight (free, no quota, runs on CPU), while routing the reasoning workload to the cloud — the same trade-off that made the development workflow viable applies to the app itself.
+This also shaped a core architectural decision: keep the embedding model local and lightweight (free, no quota, runs on CPU), while routing the reasoning workload to the cloud — or, as of v1.5.0, optionally to a self-hosted Remote AI Processor hub — the same trade-off that made the development workflow viable applies to the app itself.
 
 v1.2.0 also included a full refactor from a monolithic single file to a modular project structure — a deliberate decision to reduce context window pressure in future development sessions, not just a code quality improvement.
 
@@ -348,11 +382,14 @@ v1.2.0 also included a full refactor from a monolithic single file to a modular 
 
 The developer directed *what* to build and *why*; the AI figured out *how*. Neither could have produced *this* app alone — because the architecture decisions, the tolerance for technical debt, the choice of SQLite over Postgres, the decision to keep embedding local and free — those judgements shaped everything. The AI executed; you designed.
 
-> *"Your design is correct. The whole point of Gen2 is that users can type anything naturally."*  
+> *"Your design is correct. The whole point of Gen2 is that users can type anything naturally."*
 > — Claude, during development
 
-> *"line 968 always returns zero."*  
+> *"line 968 always returns zero."*
 > — Thomas, finding the Float32Array serialisation bug by reading the code
+
+> *"my machine has 32GB RAM — that's why I asked you to limit the embedding model choice, but you rejected my suggestion."*
+> — Thomas, on why an AI's own reasonable-sounding assumption (broader model flexibility) isn't a substitute for what was actually asked for
 
 ### 💡 Lessons for Vibe Coding
 
@@ -363,11 +400,13 @@ The developer directed *what* to build and *why*; the AI figured out *how*. Neit
 - A human who understands the domain will always out-prompt one who doesn't
 - **Refactor a monolith into modules before the codebase grows** — a single large file forces the AI to load everything into context every session; smaller, hyper-focused files mean the AI only loads what's relevant to the task, rather than wasting context window tokens on unrelated code
 - **A PROJECT_MAP pays for itself** — a single markdown file describing your architecture, file responsibilities, and dependency rules lets you bootstrap a fresh AI conversation in seconds; without it, re-establishing context after a reset costs time, tokens, and risks the AI making assumptions about structure it can no longer see
+- **Scope the question, not just the feature** — when adding the Remote AI Processor option, the most valuable exchanges were ones where a proposed addition (auto-fallback between engines, a live connection-status badge) was deliberately *not* built after weighing the added complexity against what the existing error-message UI already covered
+- **When you've already made the call, say so plainly** — an AI presented with a symptom (bad similarity scores on a different embedding model) may reach for the more flexible, more "complete" solution (support every model) instead of the restriction you actually asked for; if that happens, restating the original ask directly gets back on track faster than re-explaining the symptom
 
 ---
 
-**Development environment:** Claude Desktop (claude.ai)  
-**Author:** Thomas Leung  
+**Development environment:** Claude Desktop (claude.ai)
+**Author:** Thomas Leung
 **AI Assistant:** Claude Sonnet by Anthropic
 
 ---

@@ -724,6 +724,93 @@ async function reEmbedItems(items) {
   }, 400);
 }
 
+// ── Embedding model status / rebuild ──────────────────────────────────────────
+
+/**
+ * Checks GET /api/collection/embed-status and shows/hides the banner that
+ * warns when clippings are embedded with a different EMBED_MODEL than the
+ * one currently configured (e.g. after switching from qwen3-embedding:8b to
+ * the lighter :0.6b). Called on page load.
+ */
+async function checkEmbedStatus() {
+  try {
+    const res  = await fetch('/api/collection/embed-status');
+    const data = await res.json();
+    renderEmbedBanner(data);
+  } catch { /* silent */ }
+}
+
+function renderEmbedBanner(data) {
+  const el = document.getElementById('embedStatusBanner');
+  if (!el) return;
+  const needsRebuild = (data.stale || 0) + (data.missing || 0);
+  if (!data.total || !needsRebuild) { el.classList.remove('show'); el.innerHTML = ''; return; }
+  el.classList.add('show');
+  el.innerHTML =
+    `<span>⚠️ ${needsRebuild} of ${data.total} clipping${needsRebuild !== 1 ? 's' : ''} ` +
+    `need re-embedding (model: ${esc(data.currentModel)})</span>` +
+    `<button class="btn" onclick="rebuildVectors()">🔁 Rebuild Vectors</button>`;
+}
+
+/**
+ * Triggers POST /api/collection/rebuild-vectors and streams its SSE progress
+ * into the same progress bar used by import/re-embed. Always runs with
+ * onlyStale defaulted to true — only rows missing a vector or stamped with a
+ * different embedModel are touched, so re-running after a partial failure
+ * (or just clicking it again out of caution) never redoes finished work.
+ *
+ * @param {boolean} onlyStale - default true; pass false for a full forced
+ *   rebuild of every clipping regardless of its current embedModel stamp.
+ *   No UI control exposes this yet — call it manually from the console if
+ *   you ever need to force one.
+ */
+async function rebuildVectors(onlyStale = true) {
+  const progressEl = document.getElementById('importProgress');
+  const barEl      = document.getElementById('importProgressBar');
+  const textEl     = document.getElementById('importProgressText');
+
+  progressEl.style.display = 'block';
+  barEl.style.background    = 'var(--accent2)';
+  barEl.style.width         = '0%';
+
+  try {
+    const res = await fetch('/api/collection/rebuild-vectors', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ onlyStale }),
+    });
+
+    const reader  = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    let rebuilt = 0, failed = 0;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split('\n\n');
+      buf = lines.pop();
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue;
+        const evt = JSON.parse(line.slice(6));
+        if (evt.type === 'progress' && evt.total) {
+          barEl.style.width  = Math.round((evt.done / evt.total) * 100) + '%';
+          textEl.textContent = `Rebuilding vectors… ${evt.done} / ${evt.total}` +
+            (evt.title ? ` — ${evt.title}` : '');
+        }
+        if (evt.type === 'done') { rebuilt = evt.rebuilt; failed = evt.failed; }
+      }
+    }
+    textEl.textContent = `✅ ${rebuilt} rebuilt` + (failed ? `, ${failed} failed` : '');
+  } catch (err) {
+    textEl.textContent = '❌ Rebuild failed: ' + err.message;
+  } finally {
+    setTimeout(() => { progressEl.style.display = 'none'; barEl.style.width = '0%'; }, 1500);
+    checkEmbedStatus();
+  }
+}
+
 // ── Init ──────────────────────────────────────────────────────────────────────
 (function setDefaultDateRange() {
   const fmt   = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
@@ -735,3 +822,4 @@ async function reEmbedItems(items) {
 
 loadAll();
 checkUnembedded();
+checkEmbedStatus();

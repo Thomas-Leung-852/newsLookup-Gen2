@@ -45,6 +45,9 @@ export async function initCollectionDB() {
   // collection table — one row per user-saved article ("clipping")
   // newsId is a SHA-256 hash of the URL, used as a stable dedup key
   // vector stores the embedding as a JSON-serialised float array (TEXT)
+  // embedModel stores the EMBED_MODEL active when vector was last written —
+  //   nullable for old rows predating this column, and null whenever vector
+  //   itself is null (no vector has ever been generated for the row)
   // tags stores a comma-separated string of user/AI-assigned labels
   // thumbnail stores the article image URL extracted from the RSS feed
   collectionDb.run(`
@@ -62,7 +65,8 @@ export async function initCollectionDB() {
       pubDate   TEXT,                  -- ISO8601, normalised on insert
       savedAt   TEXT NOT NULL,         -- ISO8601 insert timestamp
       tags      TEXT,                  -- comma-separated, e.g. "trade war, hk politics"
-      thumbnail TEXT                   -- image URL extracted from RSS feed, nullable
+      thumbnail TEXT,                  -- image URL extracted from RSS feed, nullable
+      embedModel TEXT                  -- EMBED_MODEL active when vector was generated
     )
   `);
 
@@ -73,6 +77,19 @@ export async function initCollectionDB() {
   } catch (_) {
     // Column already exists — safe to ignore
   }
+
+  // Migration: add embedModel column — tracks which EMBED_MODEL produced the
+  // stored vector, so a model swap (e.g. qwen3-embedding:8b -> :0.6b) can be
+  // detected and those rows flagged for rebuild instead of silently producing
+  // meaningless similarity scores against a mismatched vector space. See
+  // lib/embedding.js GOTCHA for why vectors from different models never mix.
+  try {
+    collectionDb.run(`ALTER TABLE collection ADD COLUMN embedModel TEXT`);
+    console.log("✂️  Migrated collection table: added embedModel column");
+  } catch (_) {
+    // Column already exists — safe to ignore
+  }
+
   collectionDb.run(`CREATE INDEX IF NOT EXISTS idx_savedAt ON collection(savedAt)`);
   collectionDb.run(`CREATE INDEX IF NOT EXISTS idx_pubDate ON collection(pubDate)`);
 

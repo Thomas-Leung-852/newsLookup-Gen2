@@ -5,7 +5,7 @@
    ============================================================ */
 
 // ── App Info (update APP_VERSION on every release) ──────────────────────────
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.1';
 const APP_DESCRIPTION = 'An AI-powered news search engine that finds, summarizes, and saves articles matching your interests.';
 
 // ── State ─────────────────────────────────────────────────────────────────────

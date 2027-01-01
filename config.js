@@ -115,6 +115,32 @@ export const EMBED_MODEL = process.env.EMBED_MODEL || "qwen3-embedding:8b";
 /** Base URL for the local Ollama instance — must never point to a cloud URL. */
 export const EMBED_BASE_URL = process.env.EMBED_BASE_URL || "http://localhost:11434";
 
+/**
+ * Whether EMBED_MODEL is restricted to the qwen3-embedding family.
+ *
+ * WHY:    Embedding models are NOT interchangeable by absolute cosine-similarity
+ *         score — different models have wildly different baseline similarity
+ *         ("anisotropy"), even for completely unrelated text. We measured this
+ *         directly: the same query/article pair scored 17% on qwen3-embedding:8b,
+ *         50% on nomic-embed-text, and 63% on embeddinggemma-2:570m — all for an
+ *         article with ZERO topical relevance to the query. This app's
+ *         search.embedThreshold (and its 40%-90% UI slider range) was tuned
+ *         against qwen3-embedding's distribution specifically. Swapping in a
+ *         different model family silently breaks relevance filtering with no
+ *         error — results still come back, they're just wrong — which is worse
+ *         than a hard failure.
+ * DEFAULT: true. Any size within the qwen3-embedding family (0.6b, 4b, 8b, ...)
+ *         is always allowed regardless of this flag, since they share the same
+ *         training lineage and calibration.
+ * OVERRIDE: Set EMBED_MODEL_STRICT=false in .env to lift the restriction and
+ *         use any Ollama embedding model. lib/embedding.js still applies the
+ *         correct task-prefix format for several known model families
+ *         (nomic-embed-text, embeddinggemma, mxbai-embed-large, bge-large,
+ *         multilingual-e5) when this is set, but YOU are responsible for
+ *         re-tuning search.embedThreshold for that model's actual score range
+ *         — probe it first with GET /api/debug-embed.
+ */
+export const EMBED_MODEL_STRICT = (process.env.EMBED_MODEL_STRICT ?? "true").toLowerCase() !== "false";
 
 // ── RSS cache TTL ─────────────────────────────────────────────────────────────
 

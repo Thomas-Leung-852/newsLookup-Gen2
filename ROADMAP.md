@@ -46,6 +46,23 @@
 | 1.4.0 | About layer on main page — toolbar button opens a modal with app description, version (sourced from `APP_VERSION` constant), developer credit, "100% Vibe Coded" badge, and GitHub/portfolio links (open in new tab) |
 | 1.4.0 | Fixed RSS per-feed article cap hardcoded at 50 — now a configurable `rss.maxArticlesPerFeed` setting (default 200), fixing high-volume feeds (e.g. HK01) appearing truncated under Week/All Time |
 | 1.4.0 | Added feed-truncation notice — SSE progress message during search + second line in the News Preview footer, so users see when a feed hit the cap and where to raise it |
+| 1.5.0 | **Remote AI Processor reasoning engine** — `AI_ENGINE` env var (`local` default \| `remote_ai_processor`) lets `callAI()` route summaries/keywords/tags to a self-hosted Remote AI Processor hub instead of local/cloud Ollama, so a resource-constrained host (e.g. Raspberry Pi) can still use large 14B/30B+ reasoning models run elsewhere on the network |
+| 1.5.0 | New `config.js` vars: `AI_PROCESSOR_MODE` (default `thinking-small`), `AI_CONTEXT_WINDOW` (default `16384`), `REMOTE_PROCESSOR_URL`, `REMOTE_PROCESSOR_API_KEY`, `REMOTE_PROCESSOR_CLIENT_ID` |
+| 1.5.0 | `lib/ai.js`: `callAI()` branches on `AI_ENGINE`; new internal `callRemoteAI()` talks to the processor's `/api/v1/process/batch` over HTTPS with self-signed-cert tolerance, using the existing `node-fetch` dependency — no new npm packages added |
+| 1.5.0 | `lib/ai.js`: new `isAIReady()` export — engine-aware replacement for routes that previously gated on a raw `AI_API_KEY` check, which was only valid for `AI_ENGINE="local"` and would have incorrectly blocked requests under the remote engine |
+| 1.5.0 | `routes/keywords.js` and `routes/collection.js` updated to guard on `isAIReady()` instead of `AI_API_KEY` directly |
+| 1.5.0 | Embedding (`lib/embedding.js`) confirmed and documented as always-local — deliberately has no `AI_ENGINE` branch, so semantic search keeps working standalone with no third-party calls regardless of the reasoning engine chosen |
+| 1.5.0 | Decision: no automatic fallback from remote engine to local on failure — a remote failure surfaces as a normal `callAI()` error through the existing error-message UI, which was judged clear enough signal without adding fallback/health-check complexity |
+| 1.5.1 | **`embedModel` column** on the `collection` table (`db/collectionDb.js`, auto-migrated) — stamped on every vector write (`POST /api/collection`, `POST /api/collection/embed`, `POST /api/collection/update-vector`) so a later `EMBED_MODEL` swap can be detected per-row |
+| 1.5.1 | New `GET /api/collection/embed-status` — reports clippings current / stale / missing relative to the active `EMBED_MODEL` |
+| 1.5.1 | New `POST /api/collection/rebuild-vectors` (SSE progress) — bulk re-embed, defaults to `onlyStale: true` (only stale/missing rows), batches DB writes every 20 rows |
+| 1.5.1 | My Clippings: embed-status banner + "🔁 Rebuild Vectors" button (`collection.html`/`.css`/`.js`) — shown automatically whenever drift from the active `EMBED_MODEL` is detected; deliberately one button only, no separate "force full rebuild" control |
+| 1.5.1 | **`EMBED_MODEL_STRICT`** env var (default `true`) — restricts `EMBED_MODEL` to the qwen3-embedding family; server refuses to start (`process.exit(1)`) otherwise, with a detailed explanation printed to console; opt-out via `EMBED_MODEL_STRICT=false` |
+| 1.5.1 | Measured evidence for the restriction above: same irrelevant query/article pair scored 17% on `qwen3-embedding:8b` (correct) vs 50% on `nomic-embed-text` and 63% on `embeddinggemma-2:570m` (both wrong) — a real, documented anisotropy effect, not a bug |
+| 1.5.1 | `lib/embedding.js` task-prefix table (`EMBED_PREFIXES`) for qwen3-embedding, embeddinggemma, nomic-embed-text, mxbai-embed-large, bge-large, and multilingual-e5 — only consulted when `EMBED_MODEL_STRICT=false`; adding a new model going forward is a one-entry table addition, not a code change |
+| 1.5.1 | Fixed — embedding models other than qwen3-embedding were previously sent raw, unprefixed text regardless of whether their own model card documents a required query/document prefix, silently degrading retrieval quality for any asymmetric model run under `EMBED_MODEL_STRICT=false` |
+| 1.5.1 | Fixed — `APP_VERSION` constant in `public/js/index.js` had drifted behind `RELEASE_NOTE.md` (stuck at `1.4.0` through the 1.5.0 release) — resynced to `1.5.1` |
+| 1.5.1 | Startup log now prints the active embed policy (`🔒 Embed policy: qwen3-embedding only` / `⚠️ unrestricted`) |
 
 ---
 
@@ -67,8 +84,11 @@
 - Browser extension for one-click clipping
 - Dark / light theme toggle
 - Mobile app wrapper
+- **Route embedding to the Remote AI Processor too** (separate `EMBED_ENGINE` switch, independent of `AI_ENGINE`) — deliberately deferred from 1.5.0. Needs: (a) a one-time re-embed pass for everything already in `collection.db`, since the processor's `embed` mode (`nomic-embed-text`) produces vectors in a different space than the local `EMBED_MODEL` (`qwen3-embedding:8b`) and the two are not comparable via cosine similarity; (b) a latency check, since embedding runs on a hot path (per-article during live `/api/search` streaming) backed by an in-memory cache that a network hop would undercut. Worth revisiting only if local embedding performance on the host device (e.g. Raspberry Pi) actually becomes a bottleneck in practice.
+  **Update (1.5.1):** this deferral is now backed by measured data, not just a latency concern — swapping the local embed model away from the qwen3-embedding family (tested with `nomic-embed-text` and `embeddinggemma-2:570m`) produced scores for a *clearly irrelevant* query/article pair (50–63%) well above what `qwen3-embedding:8b` correctly gives the same pair (17%). Different embedding models have different baseline cosine-similarity "floors" (anisotropy) even for unrelated text, so scores are not comparable across models or across a local/remote split unless both sides use the same model family. Routing embedding to the Remote AI Processor's own model would reproduce this exact failure mode for every clipping scored against it — reinforcing that this idea stays deferred until the processor can guarantee a matching embedding model, not just acceptable latency.
+- **Remote-engine health check + auto-fallback + "connected to remote/local" status badge** — considered alongside 1.5.0 and explicitly not built. Reasoning: fallback risks a silent quality drop (large remote model → small local model) with no visible signal unless paired with fallback logging and a status UI; a naive per-request health check adds latency while the processor is down; and a background poller + status endpoint + frontend badge is meaningful added surface for a problem the existing error-message UI already handles adequately (a failed call returns a clear error). Revisit only if in practice the plain error message proves insufficient.
 
 ---
 
-> See `PROJECT_MAP.md` for architecture, file responsibilities and dependency rules.  
+> See `PROJECT_MAP.md` for architecture, file responsibilities and dependency rules.
 > See `RELEASE_NOTE.md` for detailed per-version changelogs.

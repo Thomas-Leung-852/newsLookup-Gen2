@@ -3,6 +3,65 @@
 #### Date format: yyyy/MM/dd (Hong Kong Locale date/time)
 #### Version: Major.{Minor/Enhancement}.{Bug fix}
 ---
+Release Date: 2027/01/01
+Version: 1.5.1
+
+### New
+
+This release adds a safe way to change the embedding model behind semantic
+search, and tightens the app's guardrails so a model swap can no longer
+silently break relevance scoring.
+
+Embedding vectors stored against saved clippings are now stamped with the
+exact `EMBED_MODEL` that produced them. My Clippings shows a banner whenever
+any clippings were embedded under a different model than the one currently
+configured — the common case after changing `EMBED_MODEL` in `.env`, e.g.
+downsizing from `qwen3-embedding:8b` to `qwen3-embedding:0.6b` to free RAM on
+a Raspberry Pi now running more apps. A new "🔁 Rebuild Vectors" button
+streams progress via SSE (the same pattern as `/api/search`) while it
+re-embeds every stale or missing vector with the current model, batching
+disk writes every 20 rows so it doesn't thrash the Pi's SD card on a large
+collection.
+
+While testing a model swap, a deeper problem surfaced: embedding models are
+not interchangeable by absolute cosine-similarity score. Different models
+have different baseline similarity even for completely unrelated text — a
+documented property called anisotropy. The exact same clearly-irrelevant
+query/article pair scored 17% on `qwen3-embedding:8b` (correct), 50% on
+`nomic-embed-text`, and 63% on `embeddinggemma-2:570m` — all while the
+underlying code was working exactly as designed on every model. Because this
+app's `search.embedThreshold` and its 40%–90% UI slider were calibrated
+against `qwen3-embedding`'s score distribution specifically, any other model
+family silently produces wrong relevance results with no error at all — a
+worse failure mode than simply refusing to start.
+
+`EMBED_MODEL` is therefore now restricted to the qwen3-embedding family (any
+size — `:0.6b`, `:4b`, `:8b`, etc. are all fine) by default. The server
+refuses to start with a clear, detailed console explanation if `EMBED_MODEL`
+points anywhere else, rather than running silently with broken relevance
+scoring. Setting `EMBED_MODEL_STRICT=false` in `.env` lifts the restriction
+for anyone who wants to experiment with a different model anyway and is
+prepared to re-tune `search.embedThreshold` themselves (probe the new
+model's real score range first with `GET /api/debug-embed`). `lib/embedding.js`
+now also carries a small, easy-to-extend task-prefix table covering several
+popular Ollama embedding models (`embeddinggemma`, `nomic-embed-text`,
+`mxbai-embed-large`, `bge-large`, `multilingual-e5`) for anyone who does take
+that route — several asymmetric models need different query/document
+prefixes just to embed correctly at all, which was silently missing before
+this release.
+
+1. Added - `embedModel` column on the `collection` table, stamped on every vector write (`POST /api/collection`, `POST /api/collection/embed`, `POST /api/collection/update-vector`) — auto-migrated for existing databases
+2. Added - `GET /api/collection/embed-status` — reports clippings current / stale / missing relative to the active `EMBED_MODEL`
+3. Added - `POST /api/collection/rebuild-vectors` — bulk re-embed (SSE progress), defaults to only stale/missing rows (`onlyStale: true`), batches DB writes every 20 rows
+4. Added - My Clippings: embed-status banner + "🔁 Rebuild Vectors" button, shown automatically whenever drift is detected
+5. Added - `EMBED_MODEL_STRICT` env var (default `true`) — restricts `EMBED_MODEL` to the qwen3-embedding family; server refuses to start otherwise, with a detailed explanation printed to console
+6. Added - `lib/embedding.js` task-prefix table (`EMBED_PREFIXES`) for qwen3-embedding, embeddinggemma, nomic-embed-text, mxbai-embed-large, bge-large, and multilingual-e5 — only applied when `EMBED_MODEL_STRICT=false`; adding a new model going forward is a one-entry addition, not a code change
+7. Fixed - embedding models other than qwen3-embedding were previously sent raw, unprefixed text regardless of whether their own model card documents a required query/document prefix — silently degrading retrieval quality for any asymmetric model
+8. Fixed - `APP_VERSION` constant in `public/js/index.js` had drifted behind `RELEASE_NOTE.md` (stuck at `1.4.0` through the 1.5.0 release) — resynced
+9. Changed - startup log now prints the active embed policy (`🔒 Embed policy: qwen3-embedding only` / `⚠️ unrestricted`)
+
+---
+
 Release Date: 2026/12/31
 Version: 1.5.0
 
